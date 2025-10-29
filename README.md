@@ -16,7 +16,26 @@
 本工具依赖于minio Python客户端库，您可以使用pip安装：
 
 ```bash
-pip install minio
+pip install minio -i http://mirrors.aliyun.com/pypi/simple/ --trusted-host mirrors.aliyun.com
+```
+## 如果安装minIO 失败，可能需要安装的依赖
+```bash
+# 安装编译器和基本开发工具
+sudo yum groupinstall "Development Tools"
+
+# 安装libffi及其开发文件
+sudo yum install libffi-devel
+
+# 安装其他可能需要的依赖库
+sudo yum install gcc openssl-devel bzip2-devel libffi-devel
+
+pip3 install setuptools_scm==6.4.2 -i http://mirrors.aliyun.com/pypi/simple/ --trusted-host mirrors.aliyun.com
+
+pip3 install minio==0.0.1 -i http://mirrors.aliyun.com/pypi/simple/ --trusted-host mirrors.aliyun.com
+
+python3 -m pip install --upgrade --force-reinstall pip -i http://mirrors.aliyun.com/pypi/simple/ --trusted-host mirrors.aliyun.com
+
+pip3 install --no-build-isolation mino  -i http://mirrors.aliyun.com/pypi/simple/ --trusted-host mirrors.aliyun.com
 ```
 
 ## 命令行使用方法
