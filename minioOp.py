@@ -3,6 +3,8 @@ from minio.error import S3Error
 from io import BytesIO
 from pathlib import Path
 import os
+import argparse
+import sys
 
 # 初始化MinIO客户端连接
 # 参数说明：
@@ -10,12 +12,31 @@ import os
 # - access_key: 访问密钥
 # - secret_key: 密钥密码
 # - secure: 是否使用HTTPS连接
-client = Minio(
-    "172.16.9.21:9000",  # MinIO服务器地址
-    access_key="*",  # 访问密钥
-    secret_key="*",  # 密钥密码
-    secure=False  # 使用HTTP连接
-)
+def get_minio_client(endpoint="172.16.9.21:9000", 
+                    access_key="admin", 
+                    secret_key="admin@2025", 
+                    secure=False):
+    """
+    创建并返回MinIO客户端实例
+    
+    Args:
+        endpoint: MinIO服务器地址和端口
+        access_key: 访问密钥
+        secret_key: 密钥密码
+        secure: 是否使用HTTPS连接
+    
+    Returns:
+        Minio: MinIO客户端实例
+    """
+    return Minio(
+        endpoint,  # MinIO服务器地址
+        access_key=access_key,  # 访问密钥
+        secret_key=secret_key,  # 密钥密码
+        secure=secure  # 是否使用HTTPS连接
+    )
+
+# 创建默认客户端实例
+client = get_minio_client()
 
 # 流式读取MinIO中的文件
 # 参数：
@@ -117,27 +138,157 @@ def upload_folder_to_minio(folder_path, bucket_name):
                 # 捕获S3Error异常并打印错误信息
                 print(f"上传失败 {local_file_path}: {exc}")
 
-# # 使用示例
-# # 以下是各个函数的使用示例代码（已注释）
-# bucket_name="test"
-# print("1.循环遍历桶")
-# list("test")
+def parse_arguments():
+    """
+    解析命令行参数
+    
+    Returns:
+        argparse.Namespace: 解析后的参数对象
+    """
+    parser = argparse.ArgumentParser(description='MinIO操作工具 - 提供文件的读取、写入、列出和上传功能')
+    
+    # 全局参数
+    parser.add_argument('--endpoint', default='172.16.9.21:9000', 
+                        help='MinIO服务器地址和端口 (默认: 172.16.9.21:9000) 需要自行修改')
+    parser.add_argument('--access-key', default='admin', 
+                        help='MinIO访问密钥 (默认: admin) 需要自行修改')
+    parser.add_argument('--secret-key', default='admin@2025', 
+                        help='MinIO密钥密码 (默认: admin@2025) 需要自行修改')
+    parser.add_argument('--secure', action='store_true', 
+                        help='使用HTTPS连接 (默认: 使用HTTP) ')
+    
+    # 子命令解析器
+    subparsers = parser.add_subparsers(dest='command', help='可用命令')
+    
+    # read命令 - 读取文件
+    read_parser = subparsers.add_parser('read', help='读取MinIO中的文件')
+    read_parser.add_argument('--bucket', required=True, help='存储桶名称')
+    read_parser.add_argument('--object', required=True, help='文件在存储桶中的路径')
+    read_parser.add_argument('--output', '-o', help='输出文件路径，默认为标准输出')
+    
+    # write命令 - 写入文件
+    write_parser = subparsers.add_parser('write', help='写入文件到MinIO')
+    write_parser.add_argument('--bucket', required=True, help='存储桶名称')
+    write_parser.add_argument('--object', required=True, help='文件在存储桶中的路径')
+    write_parser.add_argument('--input', '-i', help='输入文件路径，默认为标准输入')
+    write_parser.add_argument('--content', help='直接提供的文件内容，与--input二选一')
+    
+    # list命令 - 列出存储桶内容
+    list_parser = subparsers.add_parser('list', help='列出存储桶中的所有对象')
+    list_parser.add_argument('--bucket', required=True, help='存储桶名称')
+    
+    # upload命令 - 上传文件夹
+    upload_parser = subparsers.add_parser('upload', help='上传整个文件夹到MinIO')
+    upload_parser.add_argument('--folder', required=True, help='本地文件夹路径')
+    upload_parser.add_argument('--bucket', required=True, help='MinIO存储桶名称')
+    
+    return parser.parse_args()
 
-# print("2.读取文件")
-# object_name = "document.txt"
-# file_stream = minio_read(bucket_name, object_name)
-# if file_stream:
-#     content = file_stream.getvalue().decode('utf-8')
-#     print(f"文件内容: {content[:100]}...")
+def handle_read(args, client):
+    """
+    处理读取文件命令
+    
+    Args:
+        args: 命令行参数
+        client: MinIO客户端实例
+    """
+    file_stream = minio_read(args.bucket, args.object)
+    if file_stream:
+        content = file_stream.getvalue()
+        if args.output:
+            with open(args.output, 'wb') as f:
+                f.write(content)
+            print(f"文件已保存到: {args.output}")
+        else:
+            # 尝试作为文本输出，如果失败则输出二进制数据信息
+            try:
+                print(content.decode('utf-8'))
+            except UnicodeDecodeError:
+                print(f"[二进制文件] 大小: {len(content)} 字节")
+    else:
+        print(f"错误: 无法读取文件 '{args.object}'")
+        sys.exit(1)
 
-# print("1.写入文件")
-# success = minio_write("labeled", bucket_name+"/"+object_name, "Hello MinIO!")
-# if success:
-#     print("文件写入成功")
+def handle_write(args, client):
+    """
+    处理写入文件命令
+    
+    Args:
+        args: 命令行参数
+        client: MinIO客户端实例
+    """
+    # 确定内容来源
+    content = None
+    if args.content:
+        content = args.content.encode('utf-8')
+    elif args.input:
+        try:
+            with open(args.input, 'rb') as f:
+                content = f.read()
+        except Exception as e:
+            print(f"错误: 无法读取输入文件 '{args.input}': {e}")
+            sys.exit(1)
+    else:
+        # 从标准输入读取
+        print("从标准输入读取内容 (按Ctrl+D结束输入):")
+        content = sys.stdin.buffer.read()
+    
+    # 写入到MinIO
+    success = minio_write(args.bucket, args.object, content)
+    if success:
+        print(f"成功: 文件已写入到 '{args.bucket}/{args.object}'")
+    else:
+        print(f"错误: 无法写入文件 '{args.object}'")
+        sys.exit(1)
 
-# 执行上传操作
-# 将本地名为"pkpm"的文件夹上传到"daoluyuan"存储桶
-upload_folder_to_minio(
-    folder_path="pkpm",  # 本地文件夹路径
-    bucket_name="labeled"  # 目标存储桶名称
-)
+def handle_list(args, client):
+    """
+    处理列出存储桶内容命令
+    
+    Args:
+        args: 命令行参数
+        client: MinIO客户端实例
+    """
+    list(args.bucket)
+
+def handle_upload(args, client):
+    """
+    处理上传文件夹命令
+    
+    Args:
+        args: 命令行参数
+        client: MinIO客户端实例
+    """
+    upload_folder_to_minio(args.folder, args.bucket)
+
+# 主函数
+if __name__ == "__main__":
+    # 解析命令行参数
+    args = parse_arguments()
+    
+    # 如果没有提供命令，显示帮助信息
+    if not args.command:
+        print("错误: 请指定要执行的命令")
+        print("使用 --help 查看可用命令")
+        sys.exit(1)
+    
+    # 创建MinIO客户端
+    client = get_minio_client(
+        endpoint=args.endpoint,
+        access_key=args.access_key,
+        secret_key=args.secret_key,
+        secure=args.secure
+    )
+    
+    # 根据命令执行相应的操作
+    if args.command == 'read':
+        handle_read(args, client)
+    elif args.command == 'write':
+        handle_write(args, client)
+    elif args.command == 'list':
+        handle_list(args, client)
+    elif args.command == 'upload':
+        handle_upload(args, client)
+    else:
+        print(f"错误: 未知命令 '{args.command}'")
+        sys.exit(1)
